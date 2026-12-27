@@ -129,7 +129,8 @@
         <div class="flex flex-wrap justify-between items-center gap-2">
           <div><h2 class="text-lg font-extrabold">शिक्षक नियंत्रण पैनल</h2><p id="adm-ctx" class="text-xs text-indigo-700 font-semibold"></p></div>
           <div class="flex flex-wrap gap-2 text-xs">
-            <button onclick="openSectionDel()" class="bg-amber-600 text-white px-3 py-2 rounded-xl font-semibold">🗑️ Section Del</button>
+            <button onclick="exportAdminBackupJson(this)" class="bg-amber-600 text-white px-3 py-2 rounded-xl font-semibold">💾 Full JSON</button>
+            <button onclick="openSectionDel()" class="bg-orange-600 text-white px-3 py-2 rounded-xl font-semibold">🗑️ Section Del</button>
             <button onclick="factoryReset()" class="bg-red-700 text-white px-3 py-2 rounded-xl font-semibold">🔥 Reset</button>
             <button onclick="exportExcel()" class="bg-emerald-600 text-white px-3 py-2 rounded-xl font-semibold">📥 Excel</button>
             <button onclick="logout()" class="bg-slate-200 px-3 py-2 rounded-xl font-semibold">Logout</button>
@@ -239,7 +240,8 @@
     import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
     import { getFirestore, collection, doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, collectionGroup, onSnapshot, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-    const ADMIN_EMAIL = "jshpgeconomics@gmail.com";
+    const ADMIN_EMAILS = ["jshpgeconomics@gmail.com"];
+    const PRIMARY_ADMIN = ADMIN_EMAILS[0];
     const app = initializeApp({
       apiKey: "AIzaSyDTlG9GUi4SUMXT_roHWkp-vbNKmzmkbWM",
       authDomain: "jsh-economics.firebaseapp.com",
@@ -257,13 +259,30 @@
 
     let lang = "hi", curStu = null, students = [], subs = {}, cfg = {}, customPapers = {}, subUnsub = null;
     const norm = v => String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const isAdminEmail = e => ADMIN_EMAILS.includes(norm(e));
     const curMonth = () => new Date().toISOString().slice(0, 7);
     const batchId = (s, c, sem) => `${s}_${c}_S${sem}`;
     const pKey = p => encodeURIComponent(String(p || "General").trim());
     const cfgId = (b, p, m) => `${b}__${pKey(p)}__${m}`;
     const safeUrl = u => { try { const x = new URL(u); return x.protocol === "https:" || x.protocol === "http:"; } catch { return false; } };
     const ytId = u => (String(u || "").match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/) || [])[1] || null;
-    async function sha256(str) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(str))); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); }
+
+    async function sha256Hex(str) {
+      const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(str)));
+      return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+    }
+    async function hashPasswordSalted(pass) {
+      const salt = [...crypto.getRandomValues(new Uint8Array(8))].map(x => x.toString(16).padStart(2, "0")).join("");
+      return `${salt}:${await sha256Hex(`${salt}:${pass}`)}`;
+    }
+    async function verifyPassword(pass, stored) {
+      if (!stored) return false;
+      if (stored.includes(":")) {
+        const [salt, digest] = stored.split(":");
+        return (await sha256Hex(`${salt}:${pass}`)) === digest;
+      }
+      return (await sha256Hex(pass)) === stored;
+    }
 
     function msg(t, err = false) {
       const el = document.getElementById("status-msg");
@@ -286,7 +305,7 @@
         b.onclick = () => {
           const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return msg("Use Chrome", true);
           const r = new SR(); r.lang = lang === "hi" ? "hi-IN" : "en-IN"; b.classList.add("on");
-          r.onresult = e => { el.value = (el.value ? el.value + " " : "") + e.results[0][0].transcript; };
+          r.onresult = e => { el.value = (el.value ? el.value + " " : "") + e.results[0][0].transcript; el.dispatchEvent(new Event("input")); };
           r.onend = () => b.classList.remove("on"); r.start();
         };
         w.appendChild(b);
@@ -301,12 +320,14 @@
 
     window.adminLogin = async btn => {
       const e = norm(document.getElementById("adm-email").value), p = document.getElementById("adm-pass").value;
-      if (e !== ADMIN_EMAIL) return msg("Authorized email only", true);
+      if (!isAdminEmail(e)) return msg("Authorized email only", true);
       try { await signInWithEmailAndPassword(auth, e, p); markDone(btn, "Logged In ✓"); showSection("admin-dashboard"); attachMics(document.getElementById("admin-dashboard")); await onBatchChange(); await loadPassReqs(); }
       catch (err) { msg(err.message, true); }
     };
     window.sendResetEmail = async btn => {
-      try { await sendPasswordResetEmail(auth, ADMIN_EMAIL); markDone(btn, "Sent ✓"); msg("Reset email sent."); } catch (err) { msg(err.message, true); }
+      const e = norm(document.getElementById("adm-email").value) || PRIMARY_ADMIN;
+      if (!isAdminEmail(e)) return msg("Authorized email only", true);
+      try { await sendPasswordResetEmail(auth, e); markDone(btn, "Sent ✓"); msg("Reset email sent."); } catch (err) { msg(err.message, true); }
     };
 
     window.onBatchChange = async () => {
@@ -351,7 +372,7 @@
 
     window.publishConfig = async btn => {
       const s = document.getElementById("adm-session").value, c = document.getElementById("adm-course").value, sem = document.getElementById("adm-sem").value, p = document.getElementById("adm-paper").value || "General", m = document.getElementById("adm-month").value || curMonth(), bId = batchId(s, c, sem), raw = document.getElementById("cfg-mcq").value;
-      cfg = { batchId: bId, paper: p, month: m, startAt: document.getElementById("cfg-start").value, deadlineAt: document.getElementById("cfg-deadline").value, weight: Number(document.getElementById("cfg-weight").value) || 1, showMcqAns: document.getElementById("cfg-show-mcq").checked, asgPrompt: document.getElementById("cfg-asg").value.trim(), ytPrompt: document.getElementById("cfg-yt").value.trim(), longPrompt: document.getElementById("cfg-long").value.trim(), mcqList: parseMcq(raw), updatedAt: new Date().toISOString() };
+      cfg = { batchId: bId, paper: p, month: m, startAt: document.getElementById("cfg-start").value, deadlineAt: document.getElementById("cfg-deadline").value, weight: Number(document.getElementById("cfg-weight").value) || 1, showMcqAns: document.getElementById("cfg-show-mcq").checked, asgPrompt: document.getElementById("cfg-asg").value.trim(), ytPrompt: document.getElementById("cfg-yt").value.trim(), longPrompt: document.getElementById("cfg-long").value.trim(), mcqList: parseMcq(raw), updatedAt: new Date().toISOString(), updatedBy: auth.currentUser?.email || PRIMARY_ADMIN };
       await setDoc(doc(db, "configs", cfgId(bId, p, m)), cfg, { merge: true });
       markDone(btn, "Published ✓"); msg("Published!");
     };
@@ -359,6 +380,15 @@
     window.shareWA = () => {
       const t = `📢 *EconCIE Notice*\n${document.getElementById("adm-session").value} • ${document.getElementById("adm-course").value} Sem ${document.getElementById("adm-sem").value}\nPaper: ${document.getElementById("adm-paper").value} (${document.getElementById("adm-month").value})\n${location.href}`;
       window.open(`https://wa.me/?text=${encodeURIComponent(t)}`, "_blank");
+    };
+
+    window.exportAdminBackupJson = async btn => {
+      const bId = batchId(document.getElementById("adm-session").value, document.getElementById("adm-course").value, document.getElementById("adm-sem").value);
+      const payload = { exportedAt: new Date().toISOString(), batchId: bId, config: cfg, students, submissions: subs };
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+      a.download = `EconCIE_FullBackup_${bId}.json`; a.click();
+      markDone(btn, "Backed Up ✓");
     };
 
     window.addStudent = async btn => {
@@ -396,10 +426,10 @@
       const s = students.find(x => x.id === id), m = document.getElementById("adm-month").value || curMonth(), r = subs[id]?.months?.[m] || {}, y = ytId(r.ytLink);
       document.getElementById("ev-title").textContent = `${s.name} (${m})`;
       document.getElementById("ev-asg").value = r.asg ?? 0; document.getElementById("ev-mcq").value = r.mcq ?? 0; document.getElementById("ev-long").value = r.long ?? 0; document.getElementById("ev-yt").value = r.yt ?? 0; document.getElementById("ev-rem").value = r.remarks || "";
-      document.getElementById("ev-body").innerHTML = `<p><b>ASG:</b> ${safeUrl(r.asgLink) ? `<a href="${r.asgLink}" target="_blank" class="text-indigo-700 underline">${r.asgLink}</a>` : "-"}</p><p><b>YT:</b> ${safeUrl(r.ytLink) ? `<a href="${r.ytLink}" target="_blank" class="text-rose-700 underline">${r.ytLink}</a>` : "-"}</p>${y ? `<iframe class="w-full aspect-video rounded" src="https://www.youtube.com/embed/${y}"></iframe>` : ""}<p class="whitespace-pre-wrap bg-slate-50 p-2 rounded"><b>Long:</b> ${r.longAnswer || "-"}</p>`;
+      document.getElementById("ev-body").innerHTML = `<p><b>ASG:</b> ${safeUrl(r.asgLink) ? `<a href="${r.asgLink}" target="_blank" rel="noopener noreferrer" class="text-indigo-700 underline">${r.asgLink}</a>` : "-"}</p><p><b>YT:</b> ${safeUrl(r.ytLink) ? `<a href="${r.ytLink}" target="_blank" rel="noopener noreferrer" class="text-rose-700 underline">${r.ytLink}</a>` : "-"}</p>${y ? `<iframe class="w-full aspect-video rounded" src="https://www.youtube.com/embed/${y}"></iframe>` : ""}<p class="whitespace-pre-wrap bg-slate-50 p-2 rounded"><b>Long:</b> ${r.longAnswer || "-"}</p>`;
       document.getElementById("ev-ok").onclick = async () => {
         const bId = batchId(document.getElementById("adm-session").value, document.getElementById("adm-course").value, document.getElementById("adm-sem").value), p = document.getElementById("adm-paper").value || "General";
-        await setDoc(doc(db, "batches", bId, "students", id, "submissions", `${pKey(p)}__${m}`), { months: { [m]: { ...r, asg: +document.getElementById("ev-asg").value || 0, mcq: +document.getElementById("ev-mcq").value || 0, long: +document.getElementById("ev-long").value || 0, yt: +document.getElementById("ev-yt").value || 0, remarks: document.getElementById("ev-rem").value.trim(), weight: Number(cfg.weight) || 1, approved: true } } }, { merge: true });
+        await setDoc(doc(db, "batches", bId, "students", id, "submissions", `${pKey(p)}__${m}`), { months: { [m]: { ...r, asg: +document.getElementById("ev-asg").value || 0, mcq: +document.getElementById("ev-mcq").value || 0, long: +document.getElementById("ev-long").value || 0, yt: +document.getElementById("ev-yt").value || 0, remarks: document.getElementById("ev-rem").value.trim(), weight: Number(cfg.weight) || 1, approved: true, approvedAt: new Date().toISOString(), approvedBy: auth.currentUser?.email || PRIMARY_ADMIN } } }, { merge: true });
         closeEval(); await onContextChange();
       };
       document.getElementById("eval-modal").classList.remove("hidden");
@@ -414,7 +444,7 @@
     };
     window.exportExcel = () => {
       const m = document.getElementById("adm-month").value || curMonth(), max = document.getElementById("adm-course").value === "MA" ? 30 : 25;
-      const rows = students.map(s => { const r = subs[s.id]?.months?.[m] || {}, avg = calcWAvg(s.id); return { Roll: s.roll || "", Name: s.name, ASG: r.asg ?? "", MCQ: r.mcq ?? "", LONG: r.long ?? "", YT: r.yt ?? "", Avg: +avg.toFixed(2), FinalCIE: +((avg / 100) * max).toFixed(2) }; });
+      const rows = students.map(s => { const r = subs[s.id]?.months?.[m] || {}, avg = calcWAvg(s.id); return { Roll: s.roll || "", Name: s.name, ASG: r.asg ?? "", MCQ: r.mcq ?? "", LONG: r.long ?? "", YT: r.yt ?? "", Avg: +avg.toFixed(2), FinalCIE: +((avg / 100) * max).toFixed(2), ApprovedBy: r.approvedBy || "" }; });
       const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "CIE"); XLSX.writeFile(wb, `EconCIE_${m}.xlsx`);
     };
     window.openSectionDel = async () => {
@@ -428,9 +458,15 @@
     };
     async function loadPassReqs() {
       const snap = await getDocs(query(collection(db, "password_requests"), where("status", "==", "pending")));
-      document.getElementById("pass-reqs").innerHTML = snap.docs.map(d => { const r = d.data(); return `<div class="bg-white p-2 rounded flex justify-between"><span>${r.name}</span><button onclick="resetStuPass('${d.id}','${r.batchId}','${r.studentId}')" class="bg-emerald-600 text-white px-2 py-0.5 rounded">Reset</button></div>`; }).join("") || "<i class='text-slate-500'>None</i>";
+      document.getElementById("pass-reqs").innerHTML = snap.docs.map(d => { const r = d.data(); return `<div class="bg-white p-2 rounded flex justify-between items-center gap-2"><div><b>${r.name}</b><br><span class="text-[10px] text-slate-500">${r.batchId || "-"} • ${r.contact || "-"}</span></div><button onclick="resetStuPass('${d.id}','${r.batchId}','${r.studentId}')" class="bg-emerald-600 text-white px-2 py-0.5 rounded">Reset</button></div>`; }).join("") || "<i class='text-slate-500'>None</i>";
     }
-    window.resetStuPass = async (reqId, bId, sid) => { const np = prompt("New pass:", "123456"); if (!np || np.length < 4) return; await updateDoc(doc(db, "batches", bId, "students", sid), { passwordHash: await sha256(np) }); await updateDoc(doc(db, "password_requests", reqId), { status: "resolved" }); await loadPassReqs(); };
+    window.resetStuPass = async (reqId, bId, sid) => {
+      if (!bId || !sid || bId === "unknown" || sid === "unknown") return msg("Batch/Student ID missing; reset from roster.", true);
+      const np = prompt("New pass:", "123456"); if (!np || np.length < 4) return;
+      await updateDoc(doc(db, "batches", bId, "students", sid), { passwordHash: await hashPasswordSalted(np) });
+      await updateDoc(doc(db, "password_requests", reqId), { status: "resolved", resolvedAt: new Date().toISOString() });
+      await loadPassReqs(); msg("Password updated.");
+    };
 
     // Student flows
     async function enterStu(stu) {
@@ -443,9 +479,14 @@
       document.getElementById("stu-month").value = curMonth(); attachMics(document.getElementById("student-dashboard")); await refreshStudent();
     }
     window.studentLoginPass = async btn => {
-      const c = norm(document.getElementById("s-contact").value), h = await sha256(document.getElementById("s-pass").value);
+      const c = norm(document.getElementById("s-contact").value), pass = document.getElementById("s-pass").value;
       const snap = await getDocs(collectionGroup(db, "students"));
-      for (const d of snap.docs) { const x = d.data(); if (((x.email && norm(x.email) === c) || (x.mobile && norm(x.mobile) === c)) && x.passwordHash === h) { markDone(btn); return enterStu({ id: d.id, batchId: d.ref.parent.parent.id, ...x }); } }
+      for (const d of snap.docs) {
+        const x = d.data();
+        if (((x.email && norm(x.email) === c) || (x.mobile && norm(x.mobile) === c)) && await verifyPassword(pass, x.passwordHash)) {
+          markDone(btn); return enterStu({ id: d.id, batchId: d.ref.parent.parent.id, ...x });
+        }
+      }
       msg("Invalid credentials", true);
     };
     window.studentLoginDob = async btn => {
@@ -455,15 +496,25 @@
       msg("Not found", true);
     };
     window.requestReset = async btn => {
-      const c = document.getElementById("s-contact").value.trim(); if (!c) return msg("Enter email/mobile", true);
-      await setDoc(doc(db, "password_requests", norm(c).replace(/\W+/g, "_")), { name: c, contact: c, batchId: "unknown", studentId: "unknown", status: "pending" });
-      markDone(btn, "Sent ✓");
+      const c = norm(document.getElementById("s-contact").value), n = norm(document.getElementById("s-name").value), f = norm(document.getElementById("s-father").value);
+      if (!c && !n) return msg("Enter email/mobile or Name", true);
+      let matched = { batchId: "unknown", studentId: "unknown", name: c || n };
+      const snap = await getDocs(collectionGroup(db, "students"));
+      for (const d of snap.docs) {
+        const x = d.data();
+        if ((c && ((x.email && norm(x.email) === c) || (x.mobile && norm(x.mobile) === c))) || (n && norm(x.name) === n && (!f || norm(x.father) === f))) {
+          matched = { batchId: d.ref.parent.parent.id, studentId: d.id, name: x.name }; break;
+        }
+      }
+      const reqKey = `${matched.batchId}_${matched.studentId}_${(c || n).replace(/\W+/g, "_")}`.slice(0, 120);
+      await setDoc(doc(db, "password_requests", reqKey), { ...matched, contact: c, status: "pending", createdAt: new Date().toISOString() }, { merge: true });
+      markDone(btn, "Sent ✓"); msg("Reset request sent to admin.");
     };
     window.openPassModal = () => { document.getElementById("sp-email").value = curStu?.email || ""; document.getElementById("sp-mobile").value = curStu?.mobile || ""; document.getElementById("pass-modal").classList.remove("hidden"); };
     window.closePassModal = () => document.getElementById("pass-modal").classList.add("hidden");
     window.saveStudentPass = async () => {
       const p = document.getElementById("sp-pass").value; if (p.length < 4) return msg("Min 4 chars", true);
-      await updateDoc(doc(db, "batches", curStu.batchId, "students", curStu.id), { email: document.getElementById("sp-email").value.trim(), mobile: document.getElementById("sp-mobile").value.trim(), passwordHash: await sha256(p) });
+      await updateDoc(doc(db, "batches", curStu.batchId, "students", curStu.id), { email: document.getElementById("sp-email").value.trim(), mobile: document.getElementById("sp-mobile").value.trim(), passwordHash: await hashPasswordSalted(p) });
       closePassModal(); msg("Saved!");
     };
     window.exportBackupJson = async () => {
@@ -476,6 +527,8 @@
       if (subUnsub) subUnsub(); subUnsub = onSnapshot(ref, () => renderStudentMonth());
       await renderStudentMonth(); if (btn) markDone(btn, "Updated ✓");
     };
+
+    const draftKey = (p, m, field) => `econcat_draft_${curStu.batchId}_${curStu.id}_${pKey(p)}_${m}_${field}`;
     window.renderStudentMonth = async () => {
       const p = document.getElementById("stu-paper").value || "General", m = document.getElementById("stu-month").value || curMonth(), max = String(curStu.batchId).includes("_MA_") ? 30 : 25;
       const cSnap = await getDoc(doc(db, "configs", cfgId(curStu.batchId, p, m))), c = cSnap.exists() ? cSnap.data() : {};
@@ -489,11 +542,18 @@
       document.getElementById("stu-hist").innerHTML = Object.keys(months).sort().map(k => { const x = months[k] || {}; if (x.approved) { const w = +x.weight || 1; ws += ((+x.asg || 0) + (+x.mcq || 0) + (+x.long || 0) + (+x.yt || 0)) * w; wt += w; } return `<tr class="border-b"><td class="p-2">${k}</td><td class="p-2">${x.approved ? x.asg : "-"}</td><td class="p-2">${x.approved ? x.mcq : "-"}</td><td class="p-2">${x.approved ? x.long : "-"}</td><td class="p-2">${x.approved ? x.yt : "-"}</td><td class="p-2 font-bold">${x.approved ? ((+x.asg || 0) + (+x.mcq || 0) + (+x.long || 0) + (+x.yt || 0)).toFixed(1) : "-"}</td><td class="p-2">${x.approved ? "Approved" : "Pending"}</td></tr>`; }).join("");
       const avg = wt ? ws / wt : 0; document.getElementById("stu-wavg").textContent = `${avg.toFixed(2)}/100`; document.getElementById("stu-final").textContent = `${((avg / 100) * max).toFixed(2)}/${max}`;
       const dis = locked ? "disabled" : "";
+      const asgVal = r.asgLink || localStorage.getItem(draftKey(p, m, "asg")) || "";
+      const ytVal = r.ytLink || localStorage.getItem(draftKey(p, m, "yt")) || "";
+      const longVal = r.longAnswer || localStorage.getItem(draftKey(p, m, "long")) || "";
       document.getElementById("stu-tasks").innerHTML = `
-        <div class="bg-white p-4 rounded-2xl border space-y-2 text-xs"><b>1. Assignment</b><p>${c.asgPrompt || "-"}</p><input id="in-asg" value="${r.asgLink || ""}" ${dis} class="w-full border rounded-lg px-3 py-2" /><button onclick="subWork('asg',this)" ${dis} class="bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-semibold">Submit</button></div>
-        <div class="bg-white p-4 rounded-2xl border space-y-2 text-xs"><b>2. YouTube</b><p>${c.ytPrompt || "-"}</p><input id="in-yt" value="${r.ytLink || ""}" ${dis} class="w-full border rounded-lg px-3 py-2" /><button onclick="subWork('yt',this)" ${dis} class="bg-rose-600 text-white px-3 py-1.5 rounded-lg font-semibold">Submit</button></div>
+        <div class="bg-white p-4 rounded-2xl border space-y-2 text-xs"><b>1. Assignment</b><p>${c.asgPrompt || "-"}</p><input id="in-asg" value="${asgVal}" ${dis} class="w-full border rounded-lg px-3 py-2" /><button onclick="subWork('asg',this)" ${dis} class="bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-semibold">Submit</button></div>
+        <div class="bg-white p-4 rounded-2xl border space-y-2 text-xs"><b>2. YouTube</b><p>${c.ytPrompt || "-"}</p><input id="in-yt" value="${ytVal}" ${dis} class="w-full border rounded-lg px-3 py-2" /><button onclick="subWork('yt',this)" ${dis} class="bg-rose-600 text-white px-3 py-1.5 rounded-lg font-semibold">Submit</button></div>
         <div class="bg-white p-4 rounded-2xl border space-y-2 text-xs"><b>3. MCQ</b>${(c.mcqList || []).map((q, i) => `<div><p class="font-semibold">${i + 1}. ${q.q}</p>${(q.opts || []).map((o, j) => `<label class="block"><input type="radio" name="mcq${i}" value="${j}" ${(r.mcqAnswers || {})[i] == j ? "checked" : ""} ${dis}/> ${o}</label>`).join("")}</div>`).join("") || "-"}<button onclick="subMcq(this)" ${dis} class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg font-semibold">Submit MCQ</button></div>
-        <div class="bg-white p-4 rounded-2xl border space-y-2 text-xs"><b>4. Long Answer</b><p>${c.longPrompt || "-"}</p><textarea id="in-long" rows="4" ${dis} class="w-full border rounded-lg p-2">${r.longAnswer || ""}</textarea><button onclick="subWork('long',this)" ${dis} class="bg-purple-700 text-white px-3 py-1.5 rounded-lg font-semibold">Submit</button></div>`;
+        <div class="bg-white p-4 rounded-2xl border space-y-2 text-xs"><b>4. Long Answer (Auto-Draft)</b><p>${c.longPrompt || "-"}</p><textarea id="in-long" rows="4" ${dis} class="w-full border rounded-lg p-2">${longVal}</textarea><button onclick="subWork('long',this)" ${dis} class="bg-purple-700 text-white px-3 py-1.5 rounded-lg font-semibold">Submit</button></div>`;
+      ["asg", "yt", "long"].forEach(f => {
+        const el = document.getElementById(`in-${f}`);
+        if (el) el.addEventListener("input", () => localStorage.setItem(draftKey(p, m, f), el.value));
+      });
       attachMics(document.getElementById("stu-tasks"));
     };
     window.subWork = async (type, btn) => {
@@ -502,6 +562,7 @@
       if (type === "yt") patch.ytLink = document.getElementById("in-yt").value.trim();
       if (type === "long") patch.longAnswer = document.getElementById("in-long").value.trim();
       await setDoc(doc(db, "batches", curStu.batchId, "students", curStu.id, "submissions", `${pKey(p)}__${m}`), { months: { [m]: patch } }, { merge: true });
+      localStorage.removeItem(draftKey(p, m, type));
       markDone(btn, "Submitted ✓");
     };
     window.subMcq = async btn => {
@@ -512,7 +573,7 @@
     };
 
     onAuthStateChanged(auth, async u => {
-      if (u && norm(u.email) === ADMIN_EMAIL && document.getElementById("admin-dashboard").classList.contains("hidden")) {
+      if (u && isAdminEmail(u.email) && document.getElementById("admin-dashboard").classList.contains("hidden")) {
         showSection("admin-dashboard"); attachMics(document.getElementById("admin-dashboard")); await onBatchChange(); await loadPassReqs();
       }
     });
