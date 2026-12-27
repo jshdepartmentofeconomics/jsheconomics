@@ -193,7 +193,7 @@
           <input id="adm-search" type="search" oninput="renderSheet()" placeholder="🔍 Search..." class="border rounded-xl px-3 py-1.5" />
           <div class="flex flex-wrap gap-2">
             <button onclick="removeDups(this)" class="bg-orange-600 text-white px-3 py-1.5 rounded-xl font-semibold">Del Dups</button>
-            <button onclick="aiGrade(this)" class="bg-purple-600 text-white px-3 py-1.5 rounded-xl font-semibold">AI Draft</button>
+            <button onclick="aiGrade(this)" class="bg-purple-600 text-white px-3 py-1.5 rounded-xl font-semibold">AI Draft (Batch)</button>
           </div>
         </div>
         <table class="w-full text-xs text-left">
@@ -212,14 +212,17 @@
       <div class="flex justify-between items-center"><b id="ev-title" class="text-sm"></b><button onclick="closeEval()">✕</button></div>
       <div id="ev-body" class="space-y-3"></div>
       <input id="ev-rem" placeholder="Remarks..." class="w-full border rounded-lg px-3 py-2" />
-      <div class="flex flex-wrap justify-between gap-2">
-        <div class="flex gap-2">
-          <input id="ev-asg" type="number" max="25" step="0.5" class="w-16 border rounded px-2 py-1" />
-          <input id="ev-mcq" type="number" max="25" step="0.5" class="w-16 border rounded px-2 py-1" />
-          <input id="ev-long" type="number" max="25" step="0.5" class="w-16 border rounded px-2 py-1" />
-          <input id="ev-yt" type="number" max="25" step="0.5" class="w-16 border rounded px-2 py-1" />
+      <div class="flex flex-wrap justify-between items-center gap-2">
+        <div class="flex flex-wrap gap-2">
+          <input id="ev-asg" type="number" max="25" step="0.5" placeholder="ASG" class="w-16 border rounded px-2 py-1" />
+          <input id="ev-mcq" type="number" max="25" step="0.5" placeholder="MCQ" class="w-16 border rounded px-2 py-1" />
+          <input id="ev-long" type="number" max="25" step="0.5" placeholder="LONG" class="w-16 border rounded px-2 py-1" />
+          <input id="ev-yt" type="number" max="25" step="0.5" placeholder="YT" class="w-16 border rounded px-2 py-1" />
         </div>
-        <button id="ev-ok" class="bg-emerald-600 text-white px-4 py-2 rounded-lg font-bold">Approve</button>
+        <div class="flex gap-2">
+          <button id="ev-ai-btn" type="button" onclick="runAiDraftForStudent()" class="bg-violet-700 text-white px-4 py-2 rounded-lg font-bold">🤖 AI Draft</button>
+          <button id="ev-ok" class="bg-emerald-600 text-white px-4 py-2 rounded-lg font-bold">Approve</button>
+        </div>
       </div>
     </div>
   </div>
@@ -240,6 +243,8 @@
     import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
     import { getFirestore, collection, doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, collectionGroup, onSnapshot, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
+    const AI_GRADER_URL = "https://script.google.com/macros/s/AKfycbwN1mva82SI7PfLeXY6-kFRoXjdnw9MFVk5OPFS9UmxqlqcCVGLqqNDz5iHIou58gL-/exec";
+
     const ADMIN_EMAILS = ["jshpgeconomics@gmail.com"];
     const PRIMARY_ADMIN = ADMIN_EMAILS[0];
     const app = initializeApp({
@@ -257,7 +262,7 @@
       MA: { 1: ["ECOCC I - Micro I", "ECOCC II - Macro I"], 2: ["ECOCC V - Micro II", "ECOCC VI - Macro II"], 3: ["ECOCC IX - Public Economics"], 4: ["ECOCC XII - Financial Institutions"] }
     };
 
-    let lang = "hi", curStu = null, students = [], subs = {}, cfg = {}, customPapers = {}, subUnsub = null;
+    let lang = "hi", curStu = null, students = [], subs = {}, cfg = {}, customPapers = {}, subUnsub = null, currentEvalContext = null;
     const norm = v => String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
     const isAdminEmail = e => ADMIN_EMAILS.includes(norm(e));
     const curMonth = () => new Date().toISOString().slice(0, 7);
@@ -424,6 +429,10 @@
 
     window.openEval = id => {
       const s = students.find(x => x.id === id), m = document.getElementById("adm-month").value || curMonth(), r = subs[id]?.months?.[m] || {}, y = ytId(r.ytLink);
+      currentEvalContext = { student: s, month: m, rec: r };
+      const aiBtn = document.getElementById("ev-ai-btn");
+      aiBtn.classList.remove("done-btn"); aiBtn.textContent = "🤖 AI Draft";
+
       document.getElementById("ev-title").textContent = `${s.name} (${m})`;
       document.getElementById("ev-asg").value = r.asg ?? 0; document.getElementById("ev-mcq").value = r.mcq ?? 0; document.getElementById("ev-long").value = r.long ?? 0; document.getElementById("ev-yt").value = r.yt ?? 0; document.getElementById("ev-rem").value = r.remarks || "";
       document.getElementById("ev-body").innerHTML = `<p><b>ASG:</b> ${safeUrl(r.asgLink) ? `<a href="${r.asgLink}" target="_blank" rel="noopener noreferrer" class="text-indigo-700 underline">${r.asgLink}</a>` : "-"}</p><p><b>YT:</b> ${safeUrl(r.ytLink) ? `<a href="${r.ytLink}" target="_blank" rel="noopener noreferrer" class="text-rose-700 underline">${r.ytLink}</a>` : "-"}</p>${y ? `<iframe class="w-full aspect-video rounded" src="https://www.youtube.com/embed/${y}"></iframe>` : ""}<p class="whitespace-pre-wrap bg-slate-50 p-2 rounded"><b>Long:</b> ${r.longAnswer || "-"}</p>`;
@@ -435,6 +444,50 @@
       document.getElementById("eval-modal").classList.remove("hidden");
     };
     window.closeEval = () => document.getElementById("eval-modal").classList.add("hidden");
+
+    window.runAiDraftForStudent = async () => {
+      if (!currentEvalContext) return;
+      const btn = document.getElementById("ev-ai-btn"), orig = btn.textContent;
+      btn.disabled = true; btn.textContent = "AI Checking...";
+      try {
+        const { month, rec } = currentEvalContext;
+        const res = await fetch(AI_GRADER_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            paper: document.getElementById("adm-paper").value || "General",
+            month,
+            asgPrompt: cfg.asgPrompt || "",
+            asgLink: rec.asgLink || "",
+            ytPrompt: cfg.ytPrompt || "",
+            ytLink: rec.ytLink || "",
+            longPrompt: cfg.longPrompt || "",
+            longAnswer: rec.longAnswer || ""
+          })
+        });
+        const data = await res.json();
+        if (!data.ok || !data.draft) throw new Error(data.error || "AI draft failed");
+        const d = data.draft;
+        if (typeof d.asgScore === "number") document.getElementById("ev-asg").value = Math.min(25, Math.max(0, d.asgScore));
+        if (typeof d.ytScore === "number") document.getElementById("ev-yt").value = Math.min(25, Math.max(0, d.ytScore));
+        if (typeof d.longScore === "number") document.getElementById("ev-long").value = Math.min(25, Math.max(0, d.longScore));
+        const notes = [
+          d.remarks || "",
+          d.asgManual ? "ASG: Manual Review Required" : (d.asgReview ? `ASG: ${d.asgReview}` : ""),
+          d.ytManual ? "YT: Manual Review Required" : (d.ytReview ? `YT: ${d.ytReview}` : ""),
+          d.longManual ? "LONG: Manual Review Required" : (d.longReview ? `LONG: ${d.longReview}` : "")
+        ].filter(Boolean).join(" | ");
+        if (notes) document.getElementById("ev-rem").value = notes;
+        markDone(btn, "AI Draft ✓");
+        msg("AI ड्राफ्ट भर गया है। जाँचकर Approve दबाएँ।");
+      } catch (err) {
+        msg(`AI Draft error: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+        if (!btn.classList.contains("done-btn")) btn.textContent = orig;
+      }
+    };
+
     window.delStu = async id => { if (!confirm("Delete?")) return; const bId = batchId(document.getElementById("adm-session").value, document.getElementById("adm-course").value, document.getElementById("adm-sem").value); await deleteDoc(doc(db, "batches", bId, "students", id)); await onContextChange(); };
     window.removeDups = async btn => { const seen = new Set(), bId = batchId(document.getElementById("adm-session").value, document.getElementById("adm-course").value, document.getElementById("adm-sem").value); for (const s of students) { const k = `${norm(s.name)}_${norm(s.father)}_${s.dob}`; if (seen.has(k)) await deleteDoc(doc(db, "batches", bId, "students", s.id)); else seen.add(k); } markDone(btn, "Cleaned ✓"); await onContextChange(); };
     window.aiGrade = async btn => {
