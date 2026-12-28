@@ -258,8 +258,72 @@
     const auth = getAuth(app), db = getFirestore(app);
 
     const DEFAULT_PAPERS = {
-      BA: { 1: ["A080101T - Micro Economics"], 2: ["A080201T - Macro Economics"], 3: ["A080301T - History of Economic Thought"], 4: ["A080401T - Money, Banking & Public Finance"], 5: ["A080501T - Environmental & Growth"], 6: ["A080601T - Indian Economy & UP"] },
-      MA: { 1: ["ECOCC I - Micro I", "ECOCC II - Macro I"], 2: ["ECOCC V - Micro II", "ECOCC VI - Macro II"], 3: ["ECOCC IX - Public Economics"], 4: ["ECOCC XII - Financial Institutions"] }
+      BA: {
+        1: [
+          "A080101T - Principle of Micro Economics"
+        ],
+        2: [
+          "A080201T - Principles of Macro Economics"
+        ],
+        3: [
+          "A080301T - History of Economic Thought"
+        ],
+        4: [
+          "A080401T - Money, Banking and Public Finance"
+        ],
+        5: [
+          "A080501T - Environmental Economics, Economic Growth and Development",
+          "A080502T - Elementary Statistics (Optional)",
+          "A080503T - Demography (Optional)",
+          "A080504R - Project: Computer Application in Economics"
+        ],
+        6: [
+          "A080601T - Indian Economy & Economy of Uttar Pradesh",
+          "A080602T - Ethics and Economics (Optional)",
+          "A080603T - Elementary Mathematics (Optional)",
+          "A080604R - Dissertation/Project on Local Issues"
+        ]
+      },
+      MA: {
+        1: [
+          "ECOCC I - Microeconomics - I",
+          "ECOCC II - Macroeconomics - I",
+          "ECOCC III - Economics of Growth & Development",
+          "ECOCC IV - Quantitative Methods",
+          "ECOMEL I (i) - Rural Development (Minor Elective)",
+          "ECOMEL I (ii) - Economics of Infrastructure (Minor Elective)",
+          "ECOVIVA I - Viva-Voce I"
+        ],
+        2: [
+          "ECOCC V - Microeconomics - II",
+          "ECOCC VI - Macroeconomics - II",
+          "ECOCC VII - Research Methodology",
+          "ECOCC VIII - History of Economic Thought",
+          "ECOMEL II (i) - International Regional Economic Cooperation (Minor Elective)",
+          "ECOMEL II (ii) - Economics of Education & Health (Minor Elective)",
+          "ECORP I - Seminar Paper Presentation & Viva-Voce"
+        ],
+        3: [
+          "ECOCC IX - Public Economics",
+          "ECOCC X - Indian Economic Policy",
+          "ECOCC XI - Agriculture Economics",
+          "ECOCEL I (i) - Advanced Statistics (Core Elective)",
+          "ECOCEL I (ii) - India's Foreign Trade (Core Elective)",
+          "ECOCEL I (iii) - Industrial Economics & Entrepreneurship (Core Elective)",
+          "ECOMEL III (i) - Natural Resource Economics (Minor Elective)",
+          "ECOMEL III (ii) - Gender Economics (Minor Elective)",
+          "ECOVIVA II - Viva-Voce II"
+        ],
+        4: [
+          "ECOCC XII - Financial Institutions & Markets",
+          "ECOCC XIII - International Economics",
+          "ECOCC XIV - Demography",
+          "ECOCEL II (i) - Econometrics (Core Elective)",
+          "ECOCEL II (ii) - Labour Economics (Core Elective)",
+          "ECOCEL II (iii) - Environmental Economics (Core Elective)",
+          "ECORP II - Dissertation & Viva-Voce"
+        ]
+      }
     };
 
     let lang = "hi", curStu = null, students = [], subs = {}, cfg = {}, customPapers = {}, subUnsub = null, currentEvalContext = null;
